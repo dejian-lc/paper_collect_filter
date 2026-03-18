@@ -1,0 +1,24 @@
+# LLM API Configuration (OpenAI-compatible)
+api_key: "your-api-key"
+base_url: "https://api.openai.com/v1"
+model: "gpt-4o-mini"
+
+# Arxiv categories to monitor
+categories:
+  - "cs.CV"
+  - "cs.AI"
+  - "cs.CL"
+
+# Research interests -- the LLM uses these to score papers
+research_interests:
+  - "image generation and synthesis"
+  - "AI-generated image detection and deepfake detection"
+  - "video generation and synthesis"
+  - "AI-generated video detection"
+  - "world models and world simulators"
+
+# Filtering threshold (1-10 scale). Papers scoring below this are hidden.
+relevance_threshold: 6
+
+# Batch size: how many papers to send to the LLM per call
+batch_size: 10
