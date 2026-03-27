@@ -40,9 +40,10 @@ paper_arxiv_filter/
 │   ├── run_frontend.py     # 启动前端 (端口 7860)
 │   ├── run_dev.py          # 同时启动后端 + 前端
 │   ├── config.yaml         # 配置文件
-│   └── requirements.txt    # 依赖
+│   ├── pyproject.toml      # uv 项目依赖声明
+│   └── requirements.txt    # 兼容旧方式的依赖文件（可选）
 │
-├── .venv/                  # Python 虚拟环境（共享）
+├── .venv/                  # uv 自动创建的虚拟环境
 └── README.md
 ```
 
@@ -95,6 +96,72 @@ paper_arxiv_filter/
 - ✅ 完整的论文 PDF、摘要、审稿意见
 - ✅ 可查询特定年份特定会议的所有投稿
 - ⚠️ 仅覆盖 ICLR、NeurIPS、ICML 三个会议
+
+---
+
+## V2 检索调度逻辑（重点）
+
+很多同学会问：为什么查 ICML 时会看到 OpenReview 的日志，而不是先看到 DBLP？
+
+核心结论：**V2 对多数据源是并发抓取，不是串行“先 A 后 B”。**
+
+### 1) 前端如何决定启用哪些数据源
+
+- 选了 arxiv 分类（如 `cs.CV`）→ 启用 `arxiv`
+- 选了会议/期刊（如 `ICML`、`CVPR`）→ 启用 `dblp`
+- 若选中的会议属于 OpenReview 会议（`ICLR` / `NeurIPS` / `ICML`）且你手动勾选了 OpenReview 开关 → 额外启用 `openreview`
+
+也就是说，选择 `ICML` 时默认只查 `dblp`；只有开启开关才会同时查 `openreview`。
+
+### 2) 后端执行方式：并发，不保证日志顺序
+
+- 后端会把已启用的数据源一起提交并发任务
+- 因为网络返回时延不同，日志打印顺序可能是 OpenReview 先出现，也可能 DBLP 先出现
+- 这**不代表**系统在逻辑上“优先 OpenReview”
+
+### 3) 各数据源在流程中的关系
+
+- `arxiv`：预印本抓取（有摘要，通常有 PDF）
+- `dblp`：会议/期刊结构化元数据（标题、作者、年份），通常无摘要
+- `openreview`：ICLR/NeurIPS/ICML 的审稿平台数据（含论坛/PDF 链接）
+- `semantic scholar`：主要作为补全器，为缺摘要/缺 PDF 的论文补全信息
+
+### 3.5) 查询条件是不是“只有关键词”？
+
+不是。当前是“结构化条件 + 关键词（可扩展）”的组合：
+
+- arxiv：分类 + 日期范围
+- DBLP：会议/期刊 + 年份范围 + 关键词
+- OpenReview（可选）：会议 + 年份 + 关键词
+
+其中关键词部分支持 `LLM 扩展关键词`（默认开启）：
+
+- 输入你的关键词 + 研究兴趣
+- LLM 自动生成若干同义/相关技术词
+- DBLP 对这些词并行召回，最后统一去重并交给 LLM 做相关性精排
+
+因此，LLM 在系统里承担两层作用：
+
+- 检索前：扩展关键词，提升召回
+- 检索后：语义相关性评分，提升精度
+
+### 4) 为什么 ICML 会先看到 OpenReview 报错
+
+你看到的是日志时间顺序，不是策略优先级。
+
+此外，当前网络环境下 OpenReview 可能对匿名请求返回 `403 Forbidden`。V2 已加入回退：
+
+- OpenReview 某年抓取返回 403
+- 自动回退到 DBLP 同会议同年份抓取
+
+因此 ICML 不会因为 OpenReview 403 而整体“查不到”。
+
+### 5) 是否可以改成“只查 DBLP，不自动查 OpenReview”
+
+可以，且**当前已是这个默认策略**。现在的行为是：
+
+- 默认只启用 DBLP
+- 仅当用户显式勾选 OpenReview 时才启用
 
 ---
 
@@ -163,11 +230,17 @@ copy V2\config_example.yaml V2\config.yaml
 
 > `config.yaml` 已在 `.gitignore` 中忽略，不会上传到 GitHub。
 
-### 1. 安装依赖
+### 1. 使用 uv 创建环境并安装依赖
 
 ```bash
 cd V2
-pip install -r requirements.txt
+uv sync
+```
+
+首次使用若未安装 uv：
+
+```bash
+pip install uv
 ```
 
 ### 2. 配置 API
@@ -203,11 +276,11 @@ relevance_threshold: 6
 
 ```bash
 # 方式一：分别启动
-python V2/run_backend.py     # 后端 API → http://localhost:8000
-python V2/run_frontend.py    # 前端 UI  → http://localhost:7860
+uv run python V2/run_backend.py     # 后端 API → http://localhost:8000
+uv run python V2/run_frontend.py    # 前端 UI  → http://localhost:7860
 
 # 方式二：一键启动
-python V2/run_dev.py         # 同时启动后端 + 前端
+uv run python V2/run_dev.py         # 同时启动后端 + 前端
 ```
 
 启动后访问 http://localhost:7860 使用 Web 界面。
@@ -255,9 +328,12 @@ V1 是单体 Gradio 应用，仅支持 arxiv 数据源：
 
 ```bash
 cd V1
-pip install -r requirements.txt
-python app.py   # → http://localhost:7860
+uv venv
+uv pip install -r requirements.txt
+uv run python app.py   # → http://localhost:7860
 ```
+
+> 说明：V1 保留 `requirements.txt`，V2 推荐使用 `uv + pyproject.toml`。
 
 ---
 

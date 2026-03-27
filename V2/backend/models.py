@@ -63,6 +63,9 @@ class SearchRequest(BaseModel):
     categories: list[str] = ["cs.CV"]     # arxiv categories
     venues: list[str] = []                # conference/journal names for DBLP
     query: str = ""                       # keyword query for DBLP / Semantic Scholar
+    query_terms: list[str] = []           # expanded query terms for DBLP retrieval
+    use_query_expansion: bool = True
+    query_expand_max_terms: int = 5
     start_date: str = ""                  # YYYY-MM-DD  (for arxiv)
     end_date: str = ""                    # YYYY-MM-DD  (for arxiv)
     venue_year_start: int | None = None   # 会议/期刊起始年份 (e.g. 2024)

@@ -28,25 +28,21 @@ Start-Sleep -Seconds 1
 Write-Host "      端口 8000, 7860 已清理" -ForegroundColor Green
 Write-Host ""
 
-# ---------- 检测虚拟环境 ----------
-Write-Host "[2/4] 检测 Python 虚拟环境..." -ForegroundColor Yellow
-$PythonExe = $null
-if (Test-Path ".venv\Scripts\python.exe") {
-    $PythonExe = (Resolve-Path ".venv\Scripts\python.exe").Path
-    Write-Host "      使用虚拟环境: .venv" -ForegroundColor Green
-} elseif (Test-Path "venv\Scripts\python.exe") {
-    $PythonExe = (Resolve-Path "venv\Scripts\python.exe").Path
-    Write-Host "      使用虚拟环境: venv" -ForegroundColor Green
-} else {
-    $PythonExe = "python"
-    Write-Host "      未找到虚拟环境, 使用系统 Python" -ForegroundColor DarkYellow
+# ---------- 检测 uv ----------
+Write-Host "[2/4] 检测 uv..." -ForegroundColor Yellow
+if (-not (Get-Command uv -ErrorAction SilentlyContinue)) {
+    Write-Host "      未检测到 uv，请先安装：pip install uv" -ForegroundColor Red
+    Write-Host ""
+    Read-Host "按回车键退出"
+    exit 1
 }
+Write-Host "      已检测到 uv" -ForegroundColor Green
 Write-Host ""
 
 # ---------- 启动后端 ----------
 Write-Host "[3/4] 启动后端服务 (端口 8000)..." -ForegroundColor Yellow
-$backendProc = Start-Process -FilePath $PythonExe `
-    -ArgumentList "V2\run_backend.py" `
+$backendProc = Start-Process -FilePath "uv" `
+    -ArgumentList @("run", "python", "V2\run_backend.py") `
     -WorkingDirectory $PSScriptRoot `
     -WindowStyle Hidden `
     -PassThru
@@ -70,8 +66,8 @@ Write-Host ""
 
 # ---------- 启动前端 ----------
 Write-Host "[4/4] 启动前端界面 (端口 7860)..." -ForegroundColor Yellow
-$frontendProc = Start-Process -FilePath $PythonExe `
-    -ArgumentList "V2\run_frontend.py" `
+$frontendProc = Start-Process -FilePath "uv" `
+    -ArgumentList @("run", "python", "V2\run_frontend.py") `
     -WorkingDirectory $PSScriptRoot `
     -WindowStyle Hidden `
     -PassThru

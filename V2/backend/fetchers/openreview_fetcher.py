@@ -14,8 +14,9 @@ import httpx
 from backend.models import Paper, PaperSource
 from backend.config import CONFERENCE_VENUES
 from backend.fetchers.base import BaseFetcher
+from backend.fetchers.dblp_fetcher import DblpFetcher
 
-OPENREVIEW_API = "https://api2.openreview.net"
+OPENREVIEW_API = "https://api.openreview.net"
 
 
 class OpenReviewFetcher(BaseFetcher):
@@ -68,21 +69,45 @@ class OpenReviewFetcher(BaseFetcher):
             "offset": 0,
         }
 
-        # Try searching notes (submissions)
+        # Query notes endpoint; OpenReview API behavior varies by venue/year.
         url = f"{OPENREVIEW_API}/notes"
+        headers = {
+            "Accept": "application/json",
+            "User-Agent": "paper-collect-filter/2.0 (+https://github.com)",
+        }
 
         try:
-            async with httpx.AsyncClient(timeout=60, follow_redirects=True) as client:
+            async with httpx.AsyncClient(timeout=60, follow_redirects=True, headers=headers) as client:
                 resp = await client.get(url, params=params)
-                if resp.status_code == 404 or resp.status_code == 400:
-                    # Try alternative param format
-                    params = {
-                        "invitation": f"{or_venue_id}/{year}/Conference/-/Blind_Submission",
-                        "limit": min(max_results, 200),
-                    }
-                    resp = await client.get(url, params=params)
+
+                # Fallbacks for endpoint or permission strategy differences.
+                if resp.status_code in (400, 403, 404):
+                    fallback_params_list = [
+                        {
+                            "invitation": f"{or_venue_id}/{year}/Conference/-/Blind_Submission",
+                            "limit": min(max_results, 200),
+                            "offset": 0,
+                        },
+                        {
+                            "invitation": f"{or_venue_id}/{year}/Conference/-/Submission",
+                            "limit": min(max_results, 200),
+                            "offset": 0,
+                        },
+                    ]
+
+                    for fallback_params in fallback_params_list:
+                        resp = await client.get(url, params=fallback_params)
+                        if resp.status_code == 200:
+                            break
+
                 resp.raise_for_status()
                 data = resp.json()
+        except httpx.HTTPStatusError as e:
+            code = e.response.status_code if e.response is not None else None
+            print(f"[openreview] {venue_label} {year}: HTTP {code}, fallback to DBLP")
+            if code == 403:
+                return await self._fallback_via_dblp(venue_label, year, query, max_results)
+            return []
         except Exception as e:
             print(f"[openreview] {venue_label} {year}: {e}")
             return []
@@ -142,4 +167,35 @@ class OpenReviewFetcher(BaseFetcher):
             ))
 
         print(f"[openreview] {venue_label} {year}: got {len(papers)} papers")
+        return papers
+
+    async def _fallback_via_dblp(
+        self,
+        venue_label: str,
+        year: int,
+        query: str,
+        max_results: int,
+    ) -> list[Paper]:
+        """Fallback when OpenReview is forbidden from current network/IP."""
+        venue_info = CONFERENCE_VENUES.get(venue_label.upper(), {})
+        dblp_key = venue_info.get("dblp")
+        if not dblp_key:
+            return []
+
+        dblp = DblpFetcher()
+        papers = await dblp._search_venue_single_year(
+            dblp_key=dblp_key,
+            venue_label=venue_label,
+            query=query,
+            year=year,
+            max_results=max_results,
+        )
+
+        # Keep source semantics explicit for UI and logs.
+        for p in papers:
+            p.source = PaperSource.OPENREVIEW
+            if not p.venue:
+                p.venue = f"{venue_label} {year}"
+
+        print(f"[openreview->dblp] {venue_label} {year}: got {len(papers)} papers")
         return papers

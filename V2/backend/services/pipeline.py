@@ -9,7 +9,7 @@ from backend.fetchers.arxiv_fetcher import ArxivFetcher
 from backend.fetchers.dblp_fetcher import DblpFetcher
 from backend.fetchers.s2_fetcher import SemanticScholarFetcher
 from backend.fetchers.openreview_fetcher import OpenReviewFetcher
-from backend.services.llm_service import score_papers, translate_abstracts
+from backend.services.llm_service import score_papers, translate_abstracts, generate_query_terms
 
 
 async def run_search_pipeline(
@@ -26,6 +26,39 @@ async def run_search_pipeline(
     config.relevance_threshold = 1  # cache all
 
     errors: list[str] = []
+
+    # Build retrieval query terms for venue-based sources.
+    query_terms = [q.strip() for q in request.query_terms if isinstance(q, str) and q.strip()]
+    if not query_terms and (request.query or "").strip():
+        query_terms = [request.query.strip()]
+    if request.use_query_expansion and request.venues:
+        try:
+            expanded = generate_query_terms(
+                seed_query=(request.query or "").strip(),
+                research_interests=config.research_interests,
+                config=config,
+                max_terms=request.query_expand_max_terms,
+            )
+            if expanded:
+                # Keep stable order and uniqueness.
+                seen = set()
+                merged = []
+                for q in (query_terms + expanded):
+                    key = q.lower().strip()
+                    if not key or key in seen:
+                        continue
+                    seen.add(key)
+                    merged.append(q)
+                query_terms = merged
+        except Exception as e:
+            errors.append(f"关键词扩展失败: {e}")
+
+    # In expansion mode, keep one broad venue/year recall as safety net.
+    if request.use_query_expansion and request.venues and "" not in query_terms:
+        query_terms.append("")
+
+    if not query_terms:
+        query_terms = [""]
 
     # ── Step 1: Fetch from all requested sources concurrently ────────
     if progress_callback:
@@ -47,23 +80,26 @@ async def run_search_pipeline(
 
     if "dblp" in sources and request.venues:
         fetcher = DblpFetcher()
-        fetch_tasks.append(
-            fetcher.fetch(
-                query=request.query or "",
-                venues=request.venues,
-                start_date=request.start_date or None,
-                end_date=request.end_date or None,
-                venue_year_start=request.venue_year_start,
-                venue_year_end=request.venue_year_end,
-                max_results=request.max_results_per_source,
+        for q in query_terms:
+            fetch_tasks.append(
+                fetcher.fetch(
+                    query=q,
+                    venues=request.venues,
+                    start_date=request.start_date or None,
+                    end_date=request.end_date or None,
+                    venue_year_start=request.venue_year_start,
+                    venue_year_end=request.venue_year_end,
+                    max_results=request.max_results_per_source,
+                )
             )
-        )
 
     if "openreview" in sources and request.venues:
         fetcher = OpenReviewFetcher()
+        # OpenReview title/abstract filter is strict substring match; use seed query only.
+        seed_query = (request.query or "").strip()
         fetch_tasks.append(
             fetcher.fetch(
-                query=request.query or "",
+                query=seed_query,
                 venues=request.venues,
                 start_date=request.start_date or None,
                 end_date=request.end_date or None,

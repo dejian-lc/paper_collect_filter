@@ -22,30 +22,28 @@ timeout /t 1 /nobreak >nul
 echo     端口 8000, 7860 已清理
 echo.
 
-:: ---------- 检测虚拟环境 ----------
-echo [2/4] 检测 Python 虚拟环境...
-if exist ".venv\Scripts\python.exe" (
-    set "PYTHON=.venv\Scripts\python.exe"
-    echo     使用虚拟环境: .venv
-) else if exist "venv\Scripts\python.exe" (
-    set "PYTHON=venv\Scripts\python.exe"
-    echo     使用虚拟环境: venv
-) else (
-    set "PYTHON=python"
-    echo     未找到虚拟环境, 使用系统 Python
+:: ---------- 检测 uv ----------
+echo [2/4] 检测 uv...
+where uv >nul 2>&1
+if errorlevel 1 (
+    echo     未检测到 uv，请先安装：pip install uv
+    echo.
+    pause
+    exit /b 1
 )
+echo     已检测到 uv
 echo.
 
 :: ---------- 启动后端 ----------
 echo [3/4] 启动后端服务 (端口 8000)...
-start /b "" "%PYTHON%" "V2\run_backend.py" >nul 2>&1
+start /b "" uv run python "V2\run_backend.py" >nul 2>&1
 timeout /t 3 /nobreak >nul
 echo     后端已启动
 echo.
 
 :: ---------- 启动前端 ----------
 echo [4/4] 启动前端界面 (端口 7860)...
-start /b "" "%PYTHON%" "V2\run_frontend.py" >nul 2>&1
+start /b "" uv run python "V2\run_frontend.py" >nul 2>&1
 timeout /t 3 /nobreak >nul
 echo     前端已启动
 echo.

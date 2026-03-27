@@ -35,6 +35,8 @@ def run_pipeline(
     selected_categories: list[str],
     selected_conferences: list[str],
     selected_journals: list[str],
+    enable_openreview: bool,
+    enable_query_expansion: bool,
     relevance_threshold: int,
     selected_interests: list[str],
     start_date: str,
@@ -56,9 +58,9 @@ def run_pipeline(
         sources.append("arxiv")
     if venues:
         sources.append("dblp")
-        # Check if any venue is on OpenReview
+        # OpenReview is optional and disabled by default for stability.
         or_venues = [v for v in venues if CONFERENCE_VENUES.get(v, {}).get("openreview")]
-        if or_venues:
+        if enable_openreview and or_venues:
             sources.append("openreview")
 
     if not sources:
@@ -74,6 +76,9 @@ def run_pipeline(
         "categories": selected_categories,
         "venues": venues,
         "query": keyword_query.strip(),
+        "query_terms": [],
+        "use_query_expansion": bool(enable_query_expansion),
+        "query_expand_max_terms": 5,
         "start_date": start_date.strip() if start_date else "",
         "end_date": end_date.strip() if end_date else "",
         "venue_year_start": yr_start,
@@ -573,12 +578,17 @@ def build_ui() -> gr.Blocks:
             with gr.Column(scale=1, min_width=260):
                 gr.Markdown(
                     "#### 🏆 会议论文\n"
-                    "<small style='color:#888;'>从 DBLP / OpenReview 检索顶会论文</small>"
+                    "<small style='color:#888;'>默认从 DBLP 检索；OpenReview 可手动开启</small>"
                 )
                 conferences_input = gr.CheckboxGroup(
                     choices=conference_names,
                     value=[],
                     label="选择会议",
+                )
+                enable_openreview_input = gr.Checkbox(
+                    value=False,
+                    label="启用 OpenReview（可选，默认关闭）",
+                    info="仅对 ICLR / NeurIPS / ICML 生效；在部分网络环境可能 403。",
                 )
                 gr.Markdown(
                     "<small style='color:#aaa;'>"
@@ -626,6 +636,12 @@ def build_ui() -> gr.Blocks:
                 label="🔑 关键词（可选，用于会议/期刊检索）",
                 placeholder="例如: deepfake detection, diffusion model",
                 max_lines=1, scale=2,
+            )
+            query_expand_input = gr.Checkbox(
+                value=True,
+                label="🧠 LLM 扩展关键词",
+                info="基于研究兴趣自动扩展同义技术词，提升召回。",
+                scale=1,
             )
             threshold_slider = gr.Slider(
                 minimum=1, maximum=10, step=1, value=default_threshold,
@@ -700,7 +716,7 @@ def build_ui() -> gr.Blocks:
                         "<p style='font-size:1.1em; margin-bottom:12px;'>配置上方数据源，点击「🔍 搜索并筛选论文」开始</p>"
                         "<div style='font-size:0.9em; text-align:left; display:inline-block; line-height:2;'>"
                         "📚 <b>Arxiv</b>：按日期获取最新预印本<br>"
-                        "🏆 <b>会议</b>：按年份从 DBLP / OpenReview 检索顶会论文（关键词可选）<br>"
+                        "🏆 <b>会议</b>：默认按年份从 DBLP 检索；OpenReview 可手动开启（关键词可选）<br>"
                         "📰 <b>期刊</b>：按年份从 DBLP 检索顶刊论文（关键词可选）</div></div>"
                     )
                 )
@@ -716,6 +732,7 @@ def build_ui() -> gr.Blocks:
             fn=run_pipeline,
             inputs=[
                 categories_input, conferences_input, journals_input,
+                enable_openreview_input, query_expand_input,
                 threshold_slider, interests_checkbox,
                 start_date_input, end_date_input, keyword_input,
                 venue_year_start_input, venue_year_end_input,

@@ -82,6 +82,7 @@ class DblpFetcher(BaseFetcher):
             all_papers: list[Paper] = []
             for yr in range(year_start, year_end + 1):
                 papers = await self._search_venue_single_year(
+                    dblp_key=dblp_key,
                     venue_label=venue_label,
                     query=query,
                     year=yr,
@@ -93,58 +94,75 @@ class DblpFetcher(BaseFetcher):
         elif year_start and not year_end:
             # Single year
             return await self._search_venue_single_year(
+                dblp_key=dblp_key,
                 venue_label=venue_label, query=query,
                 year=year_start, max_results=max_results,
             )
         else:
             # No year filter — fetch all (but warn that results may span many years)
             return await self._search_venue_single_year(
+                dblp_key=dblp_key,
                 venue_label=venue_label, query=query,
                 year=None, max_results=max_results,
             )
 
     async def _search_venue_single_year(
         self,
+        dblp_key: str,
         venue_label: str,
         query: str = "",
         year: int | None = None,
         max_results: int = 50,
     ) -> list[Paper]:
         """Search DBLP for a single venue (optionally for a single year)."""
-        # Build query string
-        parts = []
-        if query:
-            parts.append(query)
-        parts.append(f"venue:{venue_label}")
+        # DBLP publ API is more reliable with `venue:<NAME>` queries.
+        # When year is provided, include the year token to bias top hits.
+        primary_parts = [query] if query else []
+        primary_parts.append(f"venue:{venue_label}")
+        if year:
+            primary_parts.append(str(year))
+        primary_q = " ".join(primary_parts).strip()
 
-        q = " ".join(parts)
+        fallback_parts = [query] if query else []
+        fallback_parts.append(f"venue:{venue_label}")
+        fallback_q = " ".join(fallback_parts).strip()
+
         # When year is specified, request more results then filter,
         # because DBLP search has no native year filter parameter.
         fetch_limit = max_results if not year else max(max_results * 3, 200)
 
-        params = {
-            "q": q,
-            "format": "json",
-            "h": fetch_limit,
-            "f": 0,
-        }
-
-        try:
+        async def _query_dblp(q: str) -> list[dict]:
+            params = {
+                "q": q,
+                "format": "json",
+                "h": fetch_limit,
+                "f": 0,
+            }
             async with httpx.AsyncClient(timeout=60, follow_redirects=True) as client:
                 resp = await client.get(DBLP_SEARCH_URL, params=params)
                 resp.raise_for_status()
                 data = resp.json()
+            return data.get("result", {}).get("hits", {}).get("hit", [])
+
+        try:
+            hits = await _query_dblp(primary_q)
+            if not hits and fallback_q != primary_q:
+                hits = await _query_dblp(fallback_q)
         except Exception as e:
             print(f"[dblp] Error searching {venue_label}{f' {year}' if year else ''}: {e}")
             return []
 
-        hits = data.get("result", {}).get("hits", {}).get("hit", [])
         papers: list[Paper] = []
 
         for hit in hits:
             info = hit.get("info", {})
             title = info.get("title", "").rstrip(".")
             if not title:
+                continue
+
+            # Prefer exact DBLP stream key (e.g. conf/icml/*) when available.
+            key_full = info.get("key", "")
+            if dblp_key and key_full and not key_full.startswith(f"{dblp_key}/"):
                 continue
 
             # Year filtering — strict when year is specified
@@ -169,7 +187,7 @@ class DblpFetcher(BaseFetcher):
             if isinstance(url, list):
                 url = url[0] if url else ""
             dblp_url = info.get("url", "")
-            dblp_key_full = info.get("key", "")
+            dblp_key_full = key_full
 
             # Venue display
             venue_display = info.get("venue", venue_label)

@@ -19,6 +19,78 @@ from backend.services.prompts import (
 )
 
 
+def generate_query_terms(
+    seed_query: str,
+    research_interests: list[str],
+    config: AppConfig,
+    max_terms: int = 5,
+) -> list[str]:
+    """Use LLM to expand user intent into retrieval-friendly keyword terms."""
+    max_terms = max(2, min(int(max_terms or 5), 12))
+    seed = (seed_query or "").strip()
+    interests = [i.strip() for i in (research_interests or []) if i and i.strip()]
+
+    # If user provided no seed and no interests, keep empty behavior.
+    if not seed and not interests:
+        return []
+
+    client = OpenAI(api_key=config.api_key, base_url=config.base_url)
+    prompt = (
+        "You are helping with academic paper retrieval. "
+        "Generate concise English search terms for paper databases.\n"
+        f"Return 3-{max_terms} terms as JSON object: {{\"terms\": [\"...\"]}}.\n"
+        "Rules:\n"
+        "1) Terms should be short phrases (1-5 words).\n"
+        "2) Prefer technical terms and synonyms, avoid full sentences.\n"
+        "3) No numbering, no explanations.\n"
+        "4) Keep terms non-redundant.\n\n"
+        f"Seed query: {seed or '(empty)'}\n"
+        f"Research interests:\n- " + "\n- ".join(interests[:20])
+    )
+
+    try:
+        response = client.chat.completions.create(
+            model=config.model,
+            messages=[
+                {"role": "system", "content": "You output valid JSON only."},
+                {"role": "user", "content": prompt},
+            ],
+            response_format={"type": "json_object"},
+            temperature=0.2,
+            timeout=30,
+        )
+        content = response.choices[0].message.content.strip()
+        data = json.loads(content)
+        terms = data.get("terms", []) if isinstance(data, dict) else []
+    except Exception:
+        terms = []
+
+    cleaned: list[str] = []
+    seen = set()
+
+    # Always keep the user input as strongest term when provided.
+    if seed:
+        s = seed.lower()
+        seen.add(s)
+        cleaned.append(seed)
+
+    for t in terms:
+        if not isinstance(t, str):
+            continue
+        tt = t.strip()
+        if not tt:
+            continue
+        key = tt.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        cleaned.append(tt)
+        if len(cleaned) >= max_terms:
+            break
+
+    return cleaned
+
+
 def score_papers(
     papers: list[Paper],
     config: AppConfig,
